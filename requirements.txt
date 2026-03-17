@@ -1,0 +1,7 @@
+requests
+pandas
+pandas-ta
+python-dotenv
+google-generativeai
+fastapi
+uvicorn
