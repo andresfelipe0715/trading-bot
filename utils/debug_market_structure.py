@@ -1,5 +1,8 @@
 import pandas as pd
 import numpy as np
+import sys
+import os
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 from market_structure import detect_pivots, cluster_levels, get_sr_levels, get_sma200_status
 from confluence import calculate_confluence
 

@@ -15,10 +15,23 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
+  // Short-term scalping state
+  const [shortTermBalance, setShortTermBalance] = useState(100);
+  const [shortTermPeakBalance, setShortTermPeakBalance] = useState(100);
+  const [shortTermTotalTrades, setShortTermTotalTrades] = useState(0);
+  const [shortTermOpenTrade, setShortTermOpenTrade] = useState(null);
+
   const fetchData = async () => {
     try {
       const response = await axios.get(API_URL.replace('state', 'state')); // Just use standard state
       setData(response.data);
+      // Sync short-term state
+      if (response.data.short_term) {
+        setShortTermBalance(response.data.short_term.balance);
+        setShortTermPeakBalance(response.data.short_term.peak_balance);
+        setShortTermTotalTrades(response.data.short_term.total_trades);
+        setShortTermOpenTrade(response.data.short_term.active_trade || null);
+      }
       setLoading(false);
       setError(null);
     } catch (err) {
@@ -293,7 +306,7 @@ function App() {
 
             {/* --- 💰 TRADE MANAGEMENT LAYER --- */}
             <AnimatePresence mode="wait">
-              {data.active_trade && data.active_trade.active ? (
+              {data.bot_status === "TRADE_ACTIVE" && data.active_trade ? (
                 /* ACTIVE TRADE MONITOR */
                 <motion.section 
                   key="active-trade"
@@ -311,10 +324,12 @@ function App() {
                         <p className="text-dim text-[10px] uppercase font-bold tracking-wider">Status: {data.active_trade.status} — Tracking Live</p>
                       </div>
                     </div>
-                    <div className="text-right">
-                      <p className="text-dim text-[10px] uppercase font-bold">Entry Time</p>
-                      <p className="font-mono text-sm">{data.active_trade.entry_time.split(' ')[1]}</p>
-                    </div>
+                    <button 
+                      onClick={() => tradeAction('close')}
+                      className="px-4 py-2 bg-bearish/10 border border-bearish/20 text-bearish hover:bg-bearish hover:text-white rounded-xl text-xs font-black transition-all"
+                    >
+                      CLOSE TRADE
+                    </button>
                   </div>
 
                   <div className="grid grid-cols-4 gap-4 mb-6">
@@ -363,67 +378,61 @@ function App() {
                     </div>
                   </div>
                 </motion.section>
-              ) : data.trade_setup ? (
+              ) : data.bot_status === "SIGNAL_PENDING" && data.pending_signal ? (
                 /* NEW SIGNAL CARD */
                 <motion.section 
                   key="new-signal"
                   initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }}
-                  className={`card border-2 ${isLong ? 'border-bullish/30' : 'border-bearish/30'}`}
+                  className={`card border-2 ${data.pending_signal.direction === 'LONG' ? 'border-bullish/30' : 'border-bearish/30'}`}
                 >
                   <div className="flex justify-between items-start mb-6">
                     <div>
                       <div className="flex items-center gap-2 mb-1">
-                        <Zap className={isLong ? 'text-bullish' : 'text-bearish'} size={18} />
+                        <Zap className={data.pending_signal.direction === 'LONG' ? 'text-bullish' : 'text-bearish'} size={18} />
                         <h3 className="text-xl font-bold uppercase tracking-tight">
-                          {isLong ? 'Long' : 'Short'} Signal Detected
+                          {data.pending_signal.direction} Signal Detected
                         </h3>
                       </div>
-                      <p className="text-muted text-xs">Confluence Score: <span className="text-main font-bold">{data.score}</span> | Confidence: <span className="text-primary font-bold">HIGH</span></p>
+                      <p className="text-muted text-xs">Confluence Score: <span className="text-main font-bold">{data.pending_signal.score}</span> | Confidence: <span className="text-primary font-bold">HIGH</span></p>
                     </div>
-                    <div className={`px-3 py-1 rounded-full text-[10px] font-black tracking-widest ${isLong ? 'bg-bullish/10 text-bullish' : 'bg-bearish/10 text-bearish'}`}>
+                    <div className={`px-3 py-1 rounded-full text-[10px] font-black tracking-widest ${data.pending_signal.direction === 'LONG' ? 'bg-bullish/10 text-bullish' : 'bg-bearish/10 text-bearish'}`}>
                       {data.decision}
                     </div>
                   </div>
 
+                  {data.pending_signal.refreshed && (
+                    <div className="flex items-center gap-3 bg-secondary/10 p-3 rounded-xl border border-secondary/20 mb-6">
+                      <RefreshCw className="text-secondary animate-spin-slow" size={16} />
+                      <p className="text-xs text-secondary font-bold uppercase tracking-widest">Signal still active — Conditions persisting</p>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-3 gap-6 mb-8">
                     <div className="space-y-1">
                       <p className="text-dim text-[10px] uppercase font-bold tracking-widest">Entry Target</p>
-                      <p className="text-2xl font-mono text-main">${data.price.toLocaleString()}</p>
+                      <p className="text-2xl font-mono text-main">${data.pending_signal.entry.toLocaleString()}</p>
                     </div>
                     <div className="space-y-1">
                       <p className="text-dim text-[10px] uppercase font-bold tracking-widest">Inval / SL</p>
-                      <p className="text-2xl font-mono text-bearish">${data.trade_setup.sl.toLocaleString()}</p>
-                      <p className="text-[10px] text-dim opacity-60">-{data.trade_setup.risk_pct.toFixed(2)}% Risk</p>
+                      <p className="text-2xl font-mono text-bearish">${data.pending_signal.sl.toLocaleString()}</p>
+                      <p className="text-[10px] text-dim opacity-60">Risk defined by volatility</p>
                     </div>
                     <div className="space-y-1">
                       <p className="text-dim text-[10px] uppercase font-bold tracking-widest">Objective (TP1)</p>
                       <div className="flex items-end gap-2">
-                        <p className="text-2xl font-mono text-bullish">${data.trade_setup.tp1.toLocaleString()}</p>
-                        <span className="text-[10px] text-bullish font-bold mb-1">R:R {data.trade_setup.rr_tp1}:1</span>
+                        <p className="text-2xl font-mono text-bullish">${data.pending_signal.tp1.toLocaleString()}</p>
                       </div>
-                      {data.trade_setup.rr_tp1 < 1.5 && (
-                        <div className="flex items-center gap-1 text-[9px] text-accent font-bold uppercase">
-                          <AlertTriangle size={10} /> Poor R:R Setup
-                        </div>
-                      )}
                     </div>
                   </div>
-
-                  {Math.abs(data.score) < 5 && (
-                    <div className="flex items-center gap-3 bg-accent/10 p-3 rounded-xl border border-accent/20 mb-6">
-                      <AlertCircle className="text-accent" size={16} />
-                      <p className="text-xs text-accent font-medium">WEAK SIGNAL — Consider waiting for stronger confirmation (±5 score required).</p>
-                    </div>
-                  )}
 
                   <div className="flex gap-4">
                     <button 
                       onClick={() => tradeAction('take')}
                       className={`flex-1 flex items-center justify-center gap-3 p-4 rounded-2xl font-black text-sm tracking-widest transition-all
-                        ${isLong ? 'bg-bullish text-dark hover:shadow-[0_0_20px_rgba(var(--bullish-rgb),0.4)]' : 'bg-bearish text-white hover:shadow-[0_0_20px_rgba(var(--bearish-rgb),0.4)]'}
+                        ${data.pending_signal.direction === 'LONG' ? 'bg-bullish text-dark hover:shadow-[0_0_20px_rgba(var(--bullish-rgb),0.4)]' : 'bg-bearish text-white hover:shadow-[0_0_20px_rgba(var(--bearish-rgb),0.4)]'}
                       `}
                     >
-                      <CheckCircle2 size={18} /> CONFIRM & EXECUTE
+                      <CheckCircle2 size={18} /> TAKE TRADE
                     </button>
                     <button 
                       onClick={() => tradeAction('skip')}
@@ -432,6 +441,15 @@ function App() {
                       SKIP SETUP
                     </button>
                   </div>
+                </motion.section>
+              ) : data.bot_status === "TRADE_CLOSED" ? (
+                <motion.section 
+                  initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+                  className="card bg-white/5 border-dashed border-white/10 flex flex-col items-center py-8"
+                >
+                   <CheckCircle2 className="text-dim mb-4" size={40} />
+                   <h3 className="text-lg font-bold uppercase tracking-widest text-dim">Trade Cycle Complete</h3>
+                   <p className="text-xs text-dim opacity-60 mt-1 uppercase font-bold">Cooldown Period Active — Next analysis soon</p>
                 </motion.section>
               ) : null}
             </AnimatePresence>
@@ -551,8 +569,44 @@ function App() {
               </div>
             </motion.section>
 
+            {/* Paper Trading Balance */}
+            {data.paper_balance && (
+              <motion.section
+                initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }}
+                className="card"
+                style={{ background: 'linear-gradient(135deg, rgba(20,20,30,0.9) 0%, rgba(30,30,50,0.9) 100%)' }}
+              >
+                <h4 className="flex items-center gap-2 text-sm mb-4 uppercase tracking-widest text-dim font-bold">
+                  <BarChart3 size={16} /> Paper Trading
+                </h4>
+                <div className="flex flex-col gap-4">
+                  <div className="text-center">
+                    <p className="text-dim font-bold uppercase text-[10px] tracking-widest mb-1">Simulated Balance</p>
+                    <p className="text-3xl font-mono font-bold text-bullish">${data.paper_balance.balance.toFixed(2)}</p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="bg-white/5 p-3 rounded-xl border border-white/5 text-center">
+                      <p className="text-[10px] text-dim font-bold uppercase mb-1">Peak</p>
+                      <p className="text-sm font-mono text-main">${data.paper_balance.peak_balance.toFixed(2)}</p>
+                    </div>
+                    <div className="bg-white/5 p-3 rounded-xl border border-white/5 text-center">
+                      <p className="text-[10px] text-dim font-bold uppercase mb-1">Trades</p>
+                      <p className="text-sm font-mono text-main">{data.paper_balance.total_trades}</p>
+                    </div>
+                  </div>
+                  <div className="text-center bg-white/5 p-2 rounded-lg border border-white/5">
+                    <p className="text-[10px] text-dim font-bold uppercase mb-1">Net P&L</p>
+                    <p className={`text-lg font-mono font-bold ${data.paper_balance.balance >= 100 ? 'text-bullish' : 'text-bearish'}`}>
+                      {data.paper_balance.balance >= 100 ? '+' : ''}${(data.paper_balance.balance - 100).toFixed(2)}
+                      <span className="text-xs text-dim ml-1">({((data.paper_balance.balance - 100) / 100 * 100).toFixed(1)}%)</span>
+                    </p>
+                  </div>
+                </div>
+              </motion.section>
+            )}
+
             {/* Structural Detections */}
-            <motion.section 
+            <motion.section
               initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.2 }}
               className="card"
             >
